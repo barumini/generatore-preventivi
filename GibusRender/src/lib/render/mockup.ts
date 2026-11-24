@@ -19,7 +19,13 @@ export const MOCKUP_SIZES = {
   /** Interasse dei frangitratta del telo. */
   tensionBarPitch: 700,
   tensionBarSize: 50,
+  /** Profilo di attacco a muro (solo a filo muro): spessore e quanto scende sotto la trave. */
+  wallPlateThickness: 30,
+  wallPlateDrop: 160,
 } as const;
+
+/** Allargamento della sagoma d'ombra, in multipli di quello della sagoma stretta. */
+export const SHADE_GROW = 2;
 
 /** Colore della struttura quando non è stata scelta una finitura (antracite). */
 export const DEFAULT_STRUCTURE_HEX = "#383e42";
@@ -33,6 +39,11 @@ export type Mockup = {
   faces: MockupFace[];
   /** Impronta a terra (ombre): quadrilatero dei vertici a terra. */
   footprint: Point[];
+  /**
+   * Muro dietro la pergola (ombre sulla parete): sul piano del muro, largo quanto il
+   * volume, da terra all'altezza a muro. Ordine: terra sx, terra dx, alto dx, alto sx.
+   */
+  wall: Point[];
 };
 
 type Part = { corners: Vec3[]; colour: string };
@@ -130,6 +141,11 @@ export function mockupParts(
 
   // Telaio: trave anteriore, posteriore (a muro o sui montanti) e laterali.
   const T = S.beamThickness;
+  // A filo muro, un profilo piatto contro la parete, più alto della trave posteriore:
+  // dice al modello che lì la pergola è fissata al muro.
+  if (box.distanceMm === 0) {
+    add(slopedBox(x0, x1, z0, z0 + S.wallPlateThickness, below(S.beamHeight + S.wallPlateDrop), below(0)));
+  }
   add(slopedBox(x0, x1, z1 - T, z1, below(S.beamHeight), below(0)));
   add(slopedBox(x0, x1, z0, z0 + T, below(S.beamHeight), below(0)));
   add(slopedBox(x0, x0 + T, z0 + T, z1 - T, below(S.beamHeight), below(0)));
@@ -227,7 +243,10 @@ export function buildMockup(
   const footprint = ([[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]] as Vec3[])
     .map(toImage)
     .filter((p): p is Point => p !== null);
-  return { faces, footprint };
+  const wall = ([[x0, 0, 0], [x1, 0, 0], [x1, box.wallHeightMm, 0], [x0, box.wallHeightMm, 0]] as Vec3[])
+    .map(toImage)
+    .filter((p): p is Point => p !== null);
+  return { faces, footprint, wall };
 }
 
 const n1 = (v: number) => Math.round(v * 10) / 10;
@@ -265,6 +284,27 @@ export function mockupMaskSvg(mockup: Mockup, width: number, height: number, gro
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
     `<rect width="${width}" height="${height}" fill="#000"/>` +
     foot +
+    polys.join("") +
+    "</svg>"
+  );
+}
+
+/**
+ * SVG in bianco e nero dell'area d'ombra: il muro dietro la pergola e l'impronta a terra,
+ * allargati di SHADE_GROW·growPx per le ombre che cadono un po' più in là. Lì la
+ * ricomposizione prende dal modello solo lo scurimento (vedi shadow.ts), non i pixel.
+ */
+export function mockupShadeSvg(mockup: Mockup, width: number, height: number, growPx: number): string {
+  const stroke = 2 * growPx * SHADE_GROW;
+  const polys = [mockup.wall, mockup.footprint]
+    .filter((pts) => pts.length >= 3)
+    .map(
+      (pts) =>
+        `<polygon points="${ptsAttr(pts, width, height)}" fill="#fff" stroke="#fff" stroke-width="${stroke}" stroke-linejoin="round"/>`,
+    );
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<rect width="${width}" height="${height}" fill="#000"/>` +
     polys.join("") +
     "</svg>"
   );

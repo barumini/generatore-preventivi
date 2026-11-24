@@ -126,7 +126,9 @@ function placementSection(v: PromptVolume): string {
   if (v.wallLine) {
     lines.push(
       `- Wall attachment: the rear beam is fixed to the wall along the straight line from ${pct(v.wallLine[0])} to ${pct(v.wallLine[1])}, ` +
-        `${mm(v.wallHeightMm)} above the ground.`,
+        `${mm(v.wallHeightMm)} above the ground. In the mock-up it is the flat profile against the wall, just below that beam: ` +
+        "render it as an aluminium wall-mounting profile bolted flush to the wall, so the pergola is visibly fixed to the house, " +
+        "and let the roof cast its shadow on the wall below.",
     );
   } else {
     lines.push(

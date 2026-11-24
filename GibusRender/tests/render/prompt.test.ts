@@ -252,6 +252,13 @@ describe("buildPrompt con il volume 3D", () => {
     for (const s of ["mock-up", "exact position", "No trace of the flat mock-up"]) expect(MOCKUP_LEGEND).toContain(s);
   });
 
+  it("a filo muro: il profilo di attacco della bozza va reso fissato alla parete, con l'ombra sul muro", () => {
+    const p = buildPrompt(withVolume);
+    const line = p.split("\n").find((l) => l.startsWith("- Wall attachment"))!;
+    expect(line).toContain("wall-mounting profile");
+    expect(line).toContain("shadow on the wall");
+  });
+
   it("autoportante: niente attacco a muro, distanza dal muro e montanti posteriori", () => {
     const p = buildPrompt({
       ...withVolume,

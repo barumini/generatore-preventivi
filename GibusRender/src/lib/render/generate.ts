@@ -408,7 +408,7 @@ export async function generateVariant(
     if (projected && !projected.ok) throw new Error(projected.error);
     // Volume 3D: il modello riceve la foto con la bozza del prodotto già al suo posto e la
     // ricomposizione usa la sola sagoma della struttura (più l'impronta a terra per le ombre):
-    // il muro dietro, con porte e finestre, resta quello della foto.
+    // il muro dietro, con porte e finestre, resta quello della foto, scurito solo dalle ombre.
     const mockup =
       volume && projected
         ? await renderMockup(
@@ -439,9 +439,10 @@ export async function generateVariant(
       ? (render.quality as ImageQuality)
       : "high";
     // L'alfa sfumato (EDT) si calcola una volta sola, in parallelo alla chiamata al fornitore.
-    const [generated, alpha] = await Promise.all([
+    const [generated, alpha, shadeAlpha] = await Promise.all([
       provider.generate({ photo: photoP, mask: maskP, references, prompt, model: render.model, quality }),
       mask ? featheredAlpha(mask, W, H) : Promise.resolve(undefined),
+      mockup ? featheredAlpha(mockup.shade, W, H) : Promise.resolve(undefined),
     ]);
 
     const full = await fromProviderSize(generated, W, H);
@@ -467,8 +468,11 @@ export async function generateVariant(
         }
       }
     }
+    // Ombre sul muro e a terra fuori dalla sagoma stretta: solo lo scurimento, e solo se il
+    // modello non ha rifatto la scena (altrimenti lo scurimento non sarebbe un'ombra).
+    const shade = shadeAlpha && driftScore !== null && driftScore <= GROW_LIMITS.maxPreDrift ? shadeAlpha : undefined;
     const out = useMask
-      ? await composite(photo, full, useMask, W, H, { disclaimer: render.disclaimer, alpha: useAlpha })
+      ? await composite(photo, full, useMask, W, H, { disclaimer: render.disclaimer, alpha: useAlpha, shade })
       : render.disclaimer
         ? await addDisclaimer(full, W, H)
         : await toJpeg(full);

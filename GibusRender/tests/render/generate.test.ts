@@ -589,6 +589,32 @@ describe("generateVariant", () => {
     expect(store.variants.get(v.id)!.truncated).toBe(false);
   });
 
+  it("con il volume l'ombra che il modello disegna sul muro passa, sopra la foto originale", async () => {
+    const r = await newRender({ polygon: undefined, volume: volumeInput() });
+    // Il fornitore rimanda la foto scurendo al 60% un tratto di muro sotto la copertura.
+    const provider = {
+      ...fakeProvider().provider,
+      generate: async (i: { photo: Buffer }) => {
+        const { data, info } = await sharp(i.photo).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        for (let y = Math.round(0.48 * info.height); y < Math.round(0.62 * info.height); y++) {
+          for (let x = Math.round(0.35 * info.width); x < Math.round(0.49 * info.width); x++) {
+            for (let c = 0; c < 3; c++) data[(y * info.width + x) * 3 + c] = Math.round(data[(y * info.width + x) * 3 + c] * 0.6);
+          }
+        }
+        return sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } }).png().toBuffer();
+      },
+    };
+    const v = await generateVariant(r.id, { provider });
+    const out = await rgb(await getFile(v.imageUrl!));
+    const orig = await rgb(await getFile(r.photoUrl));
+    const lum = (c: number[]) => c[0] + c[1] + c[2];
+    const ratio = lum(px(out, WALL)) / lum(px(orig, WALL));
+    expect(ratio).toBeGreaterThan(0.5);
+    expect(ratio).toBeLessThan(0.8);
+    // Lontano dalla pergola la foto resta com'è.
+    expect(close(px(out, { x: 0.93, y: 0.2 }), px(orig, { x: 0.93, y: 0.2 }))).toBe(true);
+  });
+
   it("i prompt salvati prima della bozza: la legenda della guida diventa quella della bozza", async () => {
     const r = await newRender({ polygon: undefined, volume: volumeInput(), prompt: `Task: x.\n\n${GUIDE_LEGEND}\n\nPlacement (exact): y.` });
     const { provider, calls } = fakeProvider();

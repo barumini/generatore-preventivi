@@ -1,6 +1,7 @@
 import path from "node:path";
 import sharp, { type OverlayOptions } from "sharp";
 import { featheredAlpha } from "./mask";
+import { shadowFactor } from "./shadow";
 
 /** Unica impostazione di codifica JPEG per tutte le immagini consegnate. */
 const JPEG_OPTIONS = { quality: 92, chromaSubsampling: "4:4:4" } as const;
@@ -86,6 +87,11 @@ export type CompositeOptions = {
   disclaimer?: boolean;
   /** Alfa grezzo a 1 canale già calcolato con featheredAlpha: evita di ricalcolare l'EDT. */
   alpha?: Buffer;
+  /**
+   * Area d'ombra: alfa grezzo a 1 canale (0..255). Lì dall'immagine generata si prende
+   * solo lo scurimento sfumato (shadowFactor), applicato alla foto prima della miscela.
+   */
+  shade?: Buffer;
 };
 
 /** Testo della dicitura come PNG RGBA (sfondo trasparente), reso con il font incluso. */
@@ -135,9 +141,12 @@ async function blendRaw(
   width: number,
   height: number,
   alphaIn?: Buffer,
+  shade?: Buffer,
 ): Promise<Buffer> {
-  if (alphaIn && alphaIn.length !== width * height) {
-    throw new Error(`Alfa di ${alphaIn.length} byte, attesi ${width * height}`);
+  for (const [name, buf] of [["Alfa", alphaIn], ["Area d'ombra", shade]] as const) {
+    if (buf && buf.length !== width * height) {
+      throw new Error(`${name} di ${buf.length} byte, attesi ${width * height}`);
+    }
   }
   const [orig, gen, alpha] = await Promise.all([
     decodeRgb(original, width, height, "originale"),
@@ -145,6 +154,19 @@ async function blendRaw(
     alphaIn ?? featheredAlpha(mask, width, height),
   ]);
   const out = Buffer.from(orig); // copia: partiamo dall'originale esatto
+  if (shade) {
+    // Ombra sulla foto: dove l'area d'ombra è 0 i byte restano quelli dell'originale.
+    const factor = await shadowFactor(orig, gen, width, height);
+    for (let i = 0, j = 0; i < shade.length; i++, j += 3) {
+      const s = shade[i];
+      if (s === 0 || factor[i] === 255) continue;
+      const k = 1 - (s * (255 - factor[i])) / (255 * 255);
+      out[j] = Math.round(out[j] * k);
+      out[j + 1] = Math.round(out[j + 1] * k);
+      out[j + 2] = Math.round(out[j + 2] * k);
+    }
+  }
+  const base = shade ? Buffer.from(out) : orig;
   for (let i = 0, j = 0; i < alpha.length; i++, j += 3) {
     const a = alpha[i];
     if (a === 0) continue;
@@ -155,9 +177,9 @@ async function blendRaw(
       continue;
     }
     const b = 255 - a;
-    out[j] = Math.round((orig[j] * b + gen[j] * a) / 255);
-    out[j + 1] = Math.round((orig[j + 1] * b + gen[j + 1] * a) / 255);
-    out[j + 2] = Math.round((orig[j + 2] * b + gen[j + 2] * a) / 255);
+    out[j] = Math.round((base[j] * b + gen[j] * a) / 255);
+    out[j + 1] = Math.round((base[j + 1] * b + gen[j + 1] * a) / 255);
+    out[j + 2] = Math.round((base[j + 2] * b + gen[j + 2] * a) / 255);
   }
   return out;
 }
@@ -182,7 +204,7 @@ export async function compositeRaw(
   height: number,
   opts: CompositeOptions = {},
 ): Promise<Buffer> {
-  const raw = await blendRaw(original, generated, mask, width, height, opts.alpha);
+  const raw = await blendRaw(original, generated, mask, width, height, opts.alpha, opts.shade);
   if (!opts.disclaimer) return raw;
   return (await rawPipeline(raw, width, height, true)).removeAlpha().raw().toBuffer();
 }
@@ -191,8 +213,8 @@ export async function compositeRaw(
  * Ricomposizione consegnata al cliente, con UNA sola codifica JPEG.
  *
  * Garanzia: nel buffer grezzo ricomposto, i pixel fuori dalla maschera
- * allargata (α = 0) sono byte per byte identici all'originale normalizzato
- * decodificato. Il JPEG consegnato differisce da quel buffer solo per l'unica
+ * allargata (α = 0) e fuori dall'area d'ombra facoltativa sono byte per byte
+ * identici all'originale normalizzato decodificato. Il JPEG consegnato differisce da quel buffer solo per l'unica
  * compressione uniforme q92 4:4:4 applicata a tutta l'immagine (stesse
  * impostazioni di normalizePhoto). La dicitura facoltativa è disegnata sul
  * grezzo prima di quell'unica codifica.
@@ -205,7 +227,7 @@ export async function composite(
   height: number,
   opts: CompositeOptions = {},
 ): Promise<Buffer> {
-  const raw = await blendRaw(original, generated, mask, width, height, opts.alpha);
+  const raw = await blendRaw(original, generated, mask, width, height, opts.alpha, opts.shade);
   return (await rawPipeline(raw, width, height, opts.disclaimer)).jpeg(JPEG_OPTIONS).toBuffer();
 }
 

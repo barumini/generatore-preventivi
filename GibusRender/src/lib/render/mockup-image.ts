@@ -3,7 +3,7 @@
 import sharp from "sharp";
 import type { CoverType } from "@/lib/catalog/types";
 import { dilationPx } from "./geometry";
-import { buildMockup, mockupMaskSvg, mockupSvg } from "./mockup";
+import { buildMockup, mockupMaskSvg, mockupShadeSvg, mockupSvg } from "./mockup";
 import type { Pose, Volume, VolumeDims } from "./volume";
 
 export type MockupImages = {
@@ -11,6 +11,8 @@ export type MockupImages = {
   photo: Buffer;
   /** PNG in scala di grigi: 255 su struttura e impronta a terra, allargate di dilationPx. */
   mask: Buffer;
+  /** PNG in scala di grigi dell'area d'ombra: muro dietro la pergola e terreno intorno. */
+  shade: Buffer;
 };
 
 export async function renderMockup(
@@ -26,17 +28,16 @@ export async function renderMockup(
   const mockup = buildMockup(volume, dims, pose, coverType, structureHex);
   // Allargata quanto la sagoma a mano: la sfumatura (metà allargamento) resta tutta fuori dalla struttura.
   const grow = dilationPx(width, height);
-  const [drawn, mask] = await Promise.all([
+  const gray = (svg: string) =>
+    sharp(Buffer.from(svg)).resize(width, height, { fit: "fill" }).extractChannel(0).png().toBuffer();
+  const [drawn, mask, shade] = await Promise.all([
     sharp(photo)
       .resize(width, height, { fit: "fill" })
       .composite([{ input: Buffer.from(mockupSvg(mockup, width, height)), top: 0, left: 0 }])
       .png()
       .toBuffer(),
-    sharp(Buffer.from(mockupMaskSvg(mockup, width, height, grow)))
-      .resize(width, height, { fit: "fill" })
-      .extractChannel(0)
-      .png()
-      .toBuffer(),
+    gray(mockupMaskSvg(mockup, width, height, grow)),
+    gray(mockupShadeSvg(mockup, width, height, grow)),
   ]);
-  return { photo: drawn, mask };
+  return { photo: drawn, mask, shade };
 }

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildMockup, DEFAULT_STRUCTURE_HEX, mockupMaskSvg, mockupParts, mockupSvg } from "@/lib/render/mockup";
+import {
+  buildMockup,
+  DEFAULT_STRUCTURE_HEX,
+  MOCKUP_SIZES,
+  mockupMaskSvg,
+  mockupParts,
+  mockupShadeSvg,
+  mockupSvg,
+  SHADE_GROW,
+} from "@/lib/render/mockup";
 import { projectVolume, type Volume } from "@/lib/render/volume";
 
 const W = 1200;
@@ -61,6 +70,20 @@ describe("mockupParts", () => {
     expect(posts).toHaveLength(4);
   });
 
+  it("a filo muro c'è il profilo di attacco, contro il muro e più alto della trave; staccata dal muro no", () => {
+    const wallPlate = (v: Volume) =>
+      mockupParts(v, dims, "TELO", DEFAULT_STRUCTURE_HEX).filter((p) => Math.max(...p.corners.map((c) => c[2])) <= MOCKUP_SIZES.wallPlateThickness);
+    const plates = wallPlate(volume());
+    expect(plates).toHaveLength(1);
+    const ys = plates[0].corners.map((c) => c[1]);
+    expect(Math.min(...ys)).toBeLessThan(2746 - MOCKUP_SIZES.beamHeight);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(2746);
+    expect(Math.min(...plates[0].corners.map((c) => c[2]))).toBe(0);
+
+    const detached = volume({ box: { offsetXMm: 0, distanceMm: 500, wallHeightMm: 2746, frontHeightMm: 2746 }, rearPosts: [0, 1] });
+    expect(wallPlate(detached)).toHaveLength(0);
+  });
+
   it("le lamelle sono molte, il telo è un pannello solo con i frangitratta", () => {
     const louvres = mockupParts(volume(), dims, "LAMELLE_ORIENTABILI", DEFAULT_STRUCTURE_HEX);
     const canopy = mockupParts(volume(), dims, "TELO", DEFAULT_STRUCTURE_HEX);
@@ -120,6 +143,35 @@ describe("buildMockup", () => {
     expect(Math.max(...structure(white))).toBeGreaterThan(500);
     expect(Math.min(...structure(none))).toBeLessThan(200);
     expect(structure(bad)).toEqual(structure(none));
+  });
+});
+
+describe("area d'ombra", () => {
+  it("il muro dietro la pergola va da terra all'altezza a muro, largo quanto il volume", () => {
+    const { pv, mockup } = build(volume());
+    expect(mockup.wall).toHaveLength(4);
+    // A filo muro coincide con la faccia posteriore del volume (vertici 0, 1, 5, 4).
+    const back = [0, 1, 5, 4].map((i) => pv.vertices[i]);
+    mockup.wall.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(back[i].x, 6);
+      expect(p.y).toBeCloseTo(back[i].y, 6);
+    });
+  });
+
+  it("staccata dal muro: l'area sul muro resta sul piano della parete, dietro il volume", () => {
+    const v = volume({ box: { offsetXMm: 0, distanceMm: 800, wallHeightMm: 2746, frontHeightMm: 2746 }, rearPosts: [0, 1] });
+    const { pv, mockup } = build(v);
+    const wallFoot = bbox(mockup.wall);
+    const rearFoot = bbox([pv.vertices[0], pv.vertices[1]]);
+    expect(wallFoot.bottom).toBeLessThan(rearFoot.bottom); // più lontano dalla camera: più in alto
+  });
+
+  it("la sagoma d'ombra ha fondo nero, il muro e l'impronta a terra allargati", () => {
+    const { mockup } = build(volume());
+    const svg = mockupShadeSvg(mockup, W, H, 20);
+    expect(svg).toContain('fill="#000"');
+    expect(svg.match(/<polygon/g)!.length).toBe(2);
+    expect(svg).toContain(`stroke-width="${2 * 20 * SHADE_GROW}"`);
   });
 });
 
