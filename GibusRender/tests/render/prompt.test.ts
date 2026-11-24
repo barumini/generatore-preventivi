@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUIDE_LEGEND, GUIDE_LEGEND_FREESTANDING, PLACEMENT_HINT, buildPrompt, promptVolume, type PromptInput } from "@/lib/render/prompt";
+import { GUIDE_LEGEND, GUIDE_LEGEND_FREESTANDING, MOCKUP_LEGEND, MOCKUP_TASK, PLACEMENT_HINT, buildPrompt, promptVolume, type PromptInput } from "@/lib/render/prompt";
 
 const zenit: PromptInput = {
   product: {
@@ -214,7 +214,6 @@ describe("buildPrompt con il volume 3D", () => {
       { foot: { x: 0.1, y: 0.68 }, head: { x: 0.1, y: 0.31 }, xMm: 0, rear: false },
       { foot: { x: 0.75, y: 0.62 }, head: { x: 0.75, y: 0.342 }, xMm: 4200, rear: false },
     ],
-    guideImage: true,
   };
   const withVolume: PromptInput = {
     ...zenit,
@@ -244,11 +243,13 @@ describe("buildPrompt con il volume 3D", () => {
     expect(p).not.toContain("total height");
   });
 
-  it("spiega i colori della guida in un paragrafo a sé, solo se la guida viene inviata", () => {
+  it("parla della bozza 3D disegnata nella foto, non più dell'immagine-guida", () => {
     const p = buildPrompt(withVolume);
-    expect(p.split("\n\n")).toContain(GUIDE_LEGEND);
-    expect(buildPrompt({ ...withVolume, volume: { ...volume, guideImage: false } })).not.toContain(GUIDE_LEGEND);
-    for (const s of ["red", "blue", "white dashed", "never draw them in the result"]) expect(GUIDE_LEGEND).toContain(s);
+    expect(p.split("\n\n")[0]).toBe(MOCKUP_TASK);
+    expect(p.split("\n\n")).toContain(MOCKUP_LEGEND);
+    expect(p).not.toContain(GUIDE_LEGEND);
+    expect(p).not.toContain("Placement guide");
+    for (const s of ["mock-up", "exact position", "No trace of the flat mock-up"]) expect(MOCKUP_LEGEND).toContain(s);
   });
 
   it("autoportante: niente attacco a muro, distanza dal muro e montanti posteriori", () => {
@@ -267,26 +268,18 @@ describe("buildPrompt con il volume 3D", () => {
     expect(p).not.toContain("Wall attachment");
   });
 
-  // Senza attacco a muro la guida non ha la linea rossa e non c'è un'altezza "al muro".
-  it("autoportante: legenda senza linea rossa e altezza posteriore al posto di quella al muro", () => {
+  // Senza attacco a muro non c'è un'altezza "al muro".
+  it("autoportante: altezza posteriore al posto di quella al muro", () => {
     // Il prodotto di base è addossato: per un volume staccato dal muro serve un'autoportante.
     const p = buildPrompt({
       ...withVolume,
       product: { ...withVolume.product, mountType: "AUTOPORTANTE" },
       volume: { ...volume, distanceMm: 430, wallLine: null },
     });
-    expect(p.split("\n\n")).toContain(GUIDE_LEGEND_FREESTANDING);
-    expect(p).not.toContain(GUIDE_LEGEND);
-    expect(p).not.toContain("red line");
+    expect(p).not.toContain(GUIDE_LEGEND_FREESTANDING);
     expect(p).not.toContain("fixed to the wall");
     expect(p).toContain("height at the rear 2800 mm, height at the front 2500 mm");
     expect(p).not.toContain("height at the wall");
-    for (const s of ["blue", "white dashed", "not attached to the wall", "never draw them in the result"]) {
-      expect(GUIDE_LEGEND_FREESTANDING).toContain(s);
-    }
-    expect(buildPrompt({ ...withVolume, volume: { ...volume, wallLine: null, guideImage: false } })).not.toContain(
-      GUIDE_LEGEND_FREESTANDING,
-    );
   });
 
   it("senza montanti lo dice esplicitamente", () => {
@@ -307,7 +300,6 @@ describe("buildPrompt con il volume 3D", () => {
       wallLine: volume.wallLine,
       frontEdge: [pv.vertices[7], pv.vertices[6]],
       posts: volume.posts,
-      guideImage: true,
     });
   });
 });

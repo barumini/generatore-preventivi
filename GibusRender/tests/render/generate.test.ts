@@ -100,6 +100,8 @@ import { createRender, generateVariant, isStale, type CreateRenderInput } from "
 import { db } from "@/lib/db";
 import { getRenderDraft } from "@/lib/render/draft";
 import { putFile, getFile } from "@/lib/storage";
+import { toProviderSize } from "@/lib/render/image";
+import { GUIDE_LEGEND, MOCKUP_LEGEND } from "@/lib/render/prompt";
 import { POST as postRender } from "@/app/api/renders/route";
 import { POST as postVariant } from "@/app/api/renders/[id]/variants/route";
 import { GET as downloadVariant } from "@/app/api/variants/[id]/download/route";
@@ -347,11 +349,12 @@ describe("createRender con il volume 3D", () => {
     expect(Math.max(...xs)).toBeGreaterThan(0.6 - 1e-9);
   });
 
-  it("il prompt riporta le posizioni esatte del volume e la legenda della guida", async () => {
+  it("il prompt riporta le posizioni esatte del volume e parla della bozza 3D", async () => {
     const r = await newRender({ polygon: undefined, volume: volumeInput() });
     expect(r.prompt).toContain("Placement (exact):");
     expect(r.prompt).toContain("2 front posts");
-    expect(r.prompt).toContain("Placement guide:");
+    expect(r.prompt).toContain("Mock-up:");
+    expect(r.prompt).not.toContain("Placement guide:");
     expect(r.prompt).toContain("height at the wall 2746 mm");
   });
 
@@ -537,18 +540,61 @@ describe("generateVariant", () => {
     expect(store.variants.get(v2.id)!.driftScore).toBeLessThan(1);
   });
 
-  it("con il volume il fornitore riceve l'immagine-guida, alle dimensioni della foto inviata, e la maschera", async () => {
+  /** Pixel della foto (0..1) sul muro, dentro l'ingombro del volume ma fuori dalla struttura. */
+  const WALL = { x: 0.42, y: 0.55 };
+  const px = (img: { data: Buffer }, p: { x: number; y: number }) => {
+    const o = (Math.round(p.y * H) * W + Math.round(p.x * W)) * 3;
+    return [img.data[o], img.data[o + 1], img.data[o + 2]];
+  };
+  const close = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
+
+  it("con il volume il fornitore riceve la foto con la bozza disegnata e la sagoma stretta, senza immagine-guida", async () => {
     const r = await newRender({ polygon: undefined, volume: volumeInput() });
     const { provider, calls } = fakeProvider();
     const v = await generateVariant(r.id, { provider });
     expect(v.status).toBe("DONE");
     const sent = calls[0];
-    expect(sent.mask).toBeInstanceOf(Buffer);
-    expect(sent.guide).toBeInstanceOf(Buffer);
-    const [g, p] = await Promise.all([sharp(sent.guide!).metadata(), sharp(sent.photo).metadata()]);
-    expect([g.width, g.height]).toEqual([p.width, p.height]);
-    // La guida è la foto con il volume disegnato sopra: diversa dalla foto pulita.
-    expect(sent.guide!.equals(sent.photo)).toBe(false);
+    expect(sent.guide).toBeUndefined();
+    const clean = await toProviderSize(await getFile(r.photoUrl), { width: 1536, height: 1024 });
+    expect(sent.photo.equals(clean)).toBe(false);
+    // Bozza sul montante anteriore sinistro (x ≈ 0,517): colore antracite, non la foto.
+    const sentRgb = await sharp(sent.photo).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const at = (p: { x: number; y: number }) => {
+      const o = (Math.round(p.y * 1024) * 1536 + Math.round(p.x * 1536)) * 3;
+      return [sentRgb.data[o], sentRgb.data[o + 1], sentRgb.data[o + 2]];
+    };
+    expect(Math.max(...at({ x: 0.517, y: 0.55 }))).toBeLessThan(90);
+    // Sagoma stretta: il muro dietro la pergola resta fuori, quindi lì il risultato è la foto.
+    const out = await rgb(await getFile(v.imageUrl!));
+    const orig = await rgb(await getFile(r.photoUrl));
+    expect(close(px(out, WALL), px(orig, WALL))).toBe(true);
+    // Sul montante c'è l'immagine generata (rossa).
+    expect(px(out, { x: 0.517, y: 0.55 })[0]).toBeGreaterThan(200);
+  });
+
+  it("con il volume la maschera non cresce: ciò che il modello disegna fuori dalla bozza non entra nel risultato", async () => {
+    const r = await newRender({ polygon: undefined, volume: volumeInput() });
+    const provider = {
+      ...fakeProvider().provider,
+      generate: async (i: { photo: Buffer }) => {
+        const { width, height } = await sharp(i.photo).metadata();
+        const rect = { create: { width: Math.round(0.55 * width!), height: Math.round(0.1 * height!), channels: 3 as const, background: { r: 10, g: 10, b: 10 } } };
+        return sharp(i.photo).composite([{ input: rect, left: Math.round(0.4 * width!), top: Math.round(0.5 * height!) }]).png().toBuffer();
+      },
+    };
+    const v = await generateVariant(r.id, { provider });
+    const out = await rgb(await getFile(v.imageUrl!));
+    const orig = await rgb(await getFile(r.photoUrl));
+    for (const p of [WALL, { x: 0.93, y: 0.55 }]) expect(close(px(out, p), px(orig, p))).toBe(true);
+    expect(store.variants.get(v.id)!.truncated).toBe(false);
+  });
+
+  it("i prompt salvati prima della bozza: la legenda della guida diventa quella della bozza", async () => {
+    const r = await newRender({ polygon: undefined, volume: volumeInput(), prompt: `Task: x.\n\n${GUIDE_LEGEND}\n\nPlacement (exact): y.` });
+    const { provider, calls } = fakeProvider();
+    await generateVariant(r.id, { provider });
+    expect(calls[0].prompt).toContain(MOCKUP_LEGEND);
+    expect(calls[0].prompt).not.toContain(GUIDE_LEGEND);
   });
 
   it("con il volume salva lo scostamento del prodotto dal volume; senza volume resta null", async () => {
@@ -587,11 +633,13 @@ describe("generateVariant", () => {
     expect(store.variants.get(v.id)!.placementOffset as number).toBeGreaterThan(0.25);
   });
 
-  it("senza volume non c'è immagine-guida", async () => {
+  it("senza volume la foto va al fornitore così com'è, senza bozza né immagine-guida", async () => {
     const r = await newRender();
     const { provider, calls } = fakeProvider();
     await generateVariant(r.id, { provider });
     expect(calls[0].guide).toBeUndefined();
+    const clean = await toProviderSize(await getFile(r.photoUrl), { width: 1536, height: 1024 });
+    expect(calls[0].photo.equals(clean)).toBe(true);
   });
 
   it("senza sagoma il punteggio non si calcola (null)", async () => {

@@ -10,7 +10,7 @@ import { ProviderError, type ImageProvider, type ImageQuality } from "@/lib/prov
 import { POSITION_REQUIRED, validatePolygon, type Point } from "./geometry";
 import { sceneDrift } from "./drift";
 import { GROW_LIMITS, growMask } from "./grow";
-import { renderGuide } from "./guide";
+import { renderMockup } from "./mockup-image";
 import { placementOffset } from "./placement";
 import { featheredAlpha, polygonToMask } from "./mask";
 import {
@@ -22,7 +22,7 @@ import {
   toJpeg,
   toProviderSize,
 } from "./image";
-import { buildPrompt, promptVolume } from "./prompt";
+import { buildPrompt, GUIDE_LEGEND, GUIDE_LEGEND_FREESTANDING, MOCKUP_LEGEND, promptVolume } from "./prompt";
 import {
   FOCAL_RATIO_MAX,
   FOCAL_RATIO_MIN,
@@ -391,30 +391,48 @@ export async function generateVariant(
     const H = render.photoHeight;
     const polygon = storedPolygon(render.polygon);
 
-    const [photo, references] = await Promise.all([
+    const [photo, references, product, color] = await Promise.all([
       getFile(render.photoUrl),
       render.productId
         ? db.referenceImage
             .findMany({ where: { productId: render.productId }, orderBy: { sortOrder: "asc" } })
             .then((refs) => Promise.all(refs.map((r) => getFile(r.url))))
         : Promise.resolve([] as Buffer[]),
+      render.productId ? db.product.findUnique({ where: { id: render.productId } }) : Promise.resolve(null),
+      render.colorId ? db.finish.findUnique({ where: { id: render.colorId } }) : Promise.resolve(null),
     ]);
 
-    const mask = polygon ? await polygonToMask(polygon, W, H) : undefined;
-    // Volume 3D: la foto con il volume disegnato sopra accompagna la foto pulita.
     const volume = storedVolume(render.volume);
-    const projected = volume
-      ? projectVolume(volume, { widthMm: render.widthMm, depthMm: render.depthMm }, W, H)
-      : undefined;
+    const dims = { widthMm: render.widthMm, depthMm: render.depthMm };
+    const projected = volume ? projectVolume(volume, dims, W, H) : undefined;
     if (projected && !projected.ok) throw new Error(projected.error);
-    const guide = projected ? await renderGuide(photo, projected, W, H) : undefined;
+    // Volume 3D: il modello riceve la foto con la bozza del prodotto già al suo posto e la
+    // ricomposizione usa la sola sagoma della struttura (più l'impronta a terra per le ombre):
+    // il muro dietro, con porte e finestre, resta quello della foto.
+    const mockup =
+      volume && projected
+        ? await renderMockup(
+            photo,
+            volume,
+            dims,
+            projected.pose,
+            (product?.coverType ?? "LAMELLE_ORIENTABILI") as CoverType,
+            color?.swatchHex,
+            W,
+            H,
+          )
+        : undefined;
+    const mask = mockup ? mockup.mask : polygon ? await polygonToMask(polygon, W, H) : undefined;
+    // I render creati prima della bozza hanno nel prompt la legenda dell'immagine-guida.
+    const prompt = mockup
+      ? render.prompt.replace(GUIDE_LEGEND, MOCKUP_LEGEND).replace(GUIDE_LEGEND_FREESTANDING, MOCKUP_LEGEND)
+      : render.prompt;
     const size = pickProviderSize(W, H, provider.supportedSizes);
-    const [photoP, maskP, guideP] = await Promise.all([
-      toProviderSize(photo, size),
+    const [photoP, maskP] = await Promise.all([
+      toProviderSize(mockup ? mockup.photo : photo, size),
       // Inviata anche ai fornitori che non la applicano (supportsMask false): serve
       // al modello per sapere dove posizionare la pergola.
       mask ? toProviderSize(mask, size) : Promise.resolve(undefined),
-      guide ? toProviderSize(guide, size) : Promise.resolve(undefined),
     ]);
 
     const quality = QUALITIES.includes(render.quality as ImageQuality)
@@ -422,7 +440,7 @@ export async function generateVariant(
       : "high";
     // L'alfa sfumato (EDT) si calcola una volta sola, in parallelo alla chiamata al fornitore.
     const [generated, alpha] = await Promise.all([
-      provider.generate({ photo: photoP, mask: maskP, guide: guideP, references, prompt: render.prompt, model: render.model, quality }),
+      provider.generate({ photo: photoP, mask: maskP, references, prompt, model: render.model, quality }),
       mask ? featheredAlpha(mask, W, H) : Promise.resolve(undefined),
     ]);
 
@@ -430,13 +448,15 @@ export async function generateVariant(
 
     // Area di ricomposizione: la sagoma, allargata alla parte di pergola che il modello ha
     // disegnato fuori (altrimenti resterebbe "a metà"), a meno che la scena risulti rifatta.
+    // Con il volume niente crescita: la bozza fissa già il prodotto, e ciò che il modello
+    // disegna fuori è un prodotto nel posto sbagliato, da non far entrare nel risultato.
     let useMask = mask;
     let useAlpha = alpha;
     let truncated = false;
     let driftScore: number | null = null;
     if (mask && alpha) {
       driftScore = await sceneDrift(photo, full, alpha, W, H);
-      if (driftScore <= GROW_LIMITS.maxPreDrift) {
+      if (!mockup && driftScore <= GROW_LIMITS.maxPreDrift) {
         const grow = await growMask(photo, full, mask, W, H);
         if (grow.grown && grow.addedRatio <= GROW_LIMITS.maxAddedRatio) {
           useMask = grow.mask;

@@ -20,15 +20,12 @@ export type PromptVolume = {
   /** Bordo anteriore della copertura, da sinistra a destra. */
   frontEdge: [Point, Point];
   posts: Post[];
-  /** La guida disegnata arriva al modello come immagine: il prompt ne spiega i colori. */
-  guideImage: boolean;
 };
 
 /** Dati del prompt dal volume proiettato (stesso calcolo nel modulo e sul server). */
 export function promptVolume(
   box: VolumeBox,
   pv: Pick<ProjectedVolume, "vertices" | "posts" | "wallLine">,
-  guideImage = true,
 ): PromptVolume {
   return {
     wallHeightMm: box.wallHeightMm,
@@ -37,7 +34,6 @@ export function promptVolume(
     wallLine: pv.wallLine,
     frontEdge: [pv.vertices[7], pv.vertices[6]],
     posts: pv.posts,
-    guideImage,
   };
 }
 
@@ -83,7 +79,22 @@ export const PLACEMENT_HINT =
   "The mask is only a placement guide: do not draw it in the result.";
 
 /**
- * Legenda dell'immagine-guida del volume. È un paragrafo a sé: i fornitori che non
+ * Bozza 3D: con il volume la foto inviata al modello ha già la pergola disegnata al suo
+ * posto (vedi mockup.ts), a tinte piatte. Il modello deve solo renderla reale.
+ */
+export const MOCKUP_TASK =
+  "Task: edit this photo of a real house by turning the pergola mock-up drawn in it into a real Gibus pergola, " +
+  "as a photorealistic architectural visualisation.";
+
+export const MOCKUP_LEGEND =
+  "Mock-up: the photo already contains a flat-shaded, untextured 3D mock-up of the pergola, drawn in its exact position, size and perspective. " +
+  "Turn the mock-up into the real, photorealistic product: keep every post, beam and roof edge exactly on the mock-up's outline, " +
+  "same number and position of posts, nothing moved, enlarged or added. Replace the flat colours with real powder-coated aluminium " +
+  "and the real roof, with natural light, reflections and shadows. No trace of the flat mock-up may remain.";
+
+/**
+ * Legenda dell'immagine-guida del volume, usata dai render creati prima della bozza 3D:
+ * i loro prompt salvati la contengono ancora (generateVariant la sostituisce con MOCKUP_LEGEND). È un paragrafo a sé: i fornitori che non
  * inviano la guida a un modello lo tolgono dal prompt, come per PLACEMENT_HINT.
  */
 export const GUIDE_LEGEND =
@@ -147,9 +158,11 @@ export function buildPrompt(input: PromptInput): string {
 
   // 1. Compito
   sections.push(
-    hasMask
-      ? "Task: edit this photo of a real house by inserting a Gibus pergola inside the masked area, as a photorealistic architectural visualisation."
-      : "Task: edit this photo of a real house by adding a Gibus pergola, as a photorealistic architectural visualisation.",
+    volume
+      ? MOCKUP_TASK
+      : hasMask
+        ? "Task: edit this photo of a real house by inserting a Gibus pergola inside the masked area, as a photorealistic architectural visualisation."
+        : "Task: edit this photo of a real house by adding a Gibus pergola, as a photorealistic architectural visualisation.",
   );
 
   // 1b. Regole critiche (in apertura: i modelli pesano di più l'inizio e la fine del testo)
@@ -202,7 +215,7 @@ export function buildPrompt(input: PromptInput): string {
 
   // 5. Posizione: sagoma indicativa e/o testo dell'utente (così com'è)
   if (volume) {
-    if (volume.guideImage) sections.push(volume.wallLine ? GUIDE_LEGEND : GUIDE_LEGEND_FREESTANDING);
+    sections.push(MOCKUP_LEGEND);
     sections.push(placementSection(volume));
   } else if (maskHint && !hasMask) sections.push(PLACEMENT_HINT);
   if (positionText.trim()) {

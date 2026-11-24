@@ -98,7 +98,7 @@ const FOCAL_EPS = 0.15;
 /** Distanza minima dal piano della camera (mm) per considerare visibile un punto. */
 const NEAR_MM = 1;
 
-/** Colori del volume, gli stessi nell'interfaccia, nell'immagine-guida e nella legenda del prompt. */
+/** Colori del volume nell'interfaccia (editor, sovrapposizione sulle varianti e legenda). */
 export const VOLUME_COLORS = { wall: "#ff3b30", post: "#2f7bff", edge: "#ffffff" } as const;
 
 /** Spigoli del volume come coppie di indici dei vertici: a terra, in alto, verticali. */
