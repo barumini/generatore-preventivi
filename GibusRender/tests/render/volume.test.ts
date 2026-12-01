@@ -118,6 +118,49 @@ describe("solvePose", () => {
     refWorld().forEach((p, i) => expect(pxDist(project(r.pose, p)!, ref.corners[i])).toBeLessThan(0.5));
   });
 
+  it("in automatico usa la focale della fotocamera al posto della stima dal riquadro", () => {
+    const truth = synth(0.7, 25, 5, 0, 9000, CENTER);
+    const ref = refFrom(truth);
+    const r = solvePose(ref, W, H, null, 0.9);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.focalRatio).toBe(0.9);
+    expect(r.focalSource).toBe("fotocamera");
+    expect(r.focalAuto).toBe(false);
+    refWorld().forEach((p, i) => expect(pxDist(project(r.pose, p)!, ref.corners[i])).toBeLessThan(0.5));
+  });
+
+  it("con la foto frontale la focale della fotocamera vince su quella predefinita", () => {
+    const r = solvePose(refFrom(synth(0.7, 0, 0, 0, 9000, CENTER)), W, H, null, 0.7);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.focalRatio).toBe(0.7);
+    expect(r.focalSource).toBe("fotocamera");
+  });
+
+  it("la focale manuale vince su quella della fotocamera", () => {
+    const r = solvePose(refFrom(synth(0.7, 25, 5, 0, 9000, CENTER)), W, H, 1.2, 0.9);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.focalRatio).toBe(1.2);
+    expect(r.focalSource).toBe("manuale");
+  });
+
+  it("ignora una focale della fotocamera fuori dall'intervallo e torna alla stima", () => {
+    const truth = synth(0.7, 25, 5, 0, 9000, CENTER);
+    for (const bad of [0.1, 3, Number.NaN]) {
+      const r = solvePose(refFrom(truth), W, H, null, bad);
+      if (!r.ok) throw new Error(r.error);
+      expect(r.focalSource).toBe("riquadro");
+      expect(Math.abs(r.focalRatio - 0.7) / 0.7).toBeLessThan(0.02);
+    }
+  });
+
+  it("segnala da dove viene la focale: riquadro o predefinita", () => {
+    const scorcio = solvePose(refFrom(synth(0.7, 25, 5, 0, 9000, CENTER)), W, H, null);
+    const frontale = solvePose(refFrom(synth(0.7, 0, 0, 0, 9000, CENTER)), W, H, null);
+    if (!scorcio.ok || !frontale.ok) throw new Error("riquadro non valido");
+    expect(scorcio.focalSource).toBe("riquadro");
+    expect(frontale.focalSource).toBe("predefinita");
+  });
+
   it("con focale manuale diversa da quella vera il riquadro resta sugli angoli cliccati", () => {
     const truth = synth(0.7, 25, 5, 0, 9000, CENTER);
     const ref = refFrom(truth);
@@ -257,6 +300,16 @@ describe("projectVolume", () => {
     expect(pxDist(pv.posts[1].head, project(truth, [2000, 2500, 3000])!)).toBeLessThan(1);
   });
 
+  it("usa la focale della fotocamera salvata nel volume; i volumi vecchi senza il campo restano validi", () => {
+    const withCamera = projectVolume({ ...base(), cameraFocalRatio: 0.9 }, dims, W, H);
+    if (!withCamera.ok) throw new Error(withCamera.error);
+    expect(withCamera.focalRatio).toBe(0.9);
+    expect(withCamera.focalSource).toBe("fotocamera");
+    const legacy = projectVolume(base(), dims, W, H);
+    if (!legacy.ok) throw new Error(legacy.error);
+    expect(legacy.focalSource).toBe("riquadro");
+  });
+
   it("autoportante: nessun attacco a muro e montanti anche sul retro", () => {
     const v = base();
     v.box.distanceMm = 800;
@@ -387,6 +440,11 @@ describe("defaultVolume, evenPosts, roundMm", () => {
     const v = defaultVolume(ref, { widthMm: 4000, depthMm: 3000 }, 2600, true);
     expect(v.box.distanceMm).toBe(1000);
     expect(v.rearPosts).toEqual([0, 1]);
+  });
+
+  it("conserva la focale della fotocamera (null se non c'è)", () => {
+    expect(defaultVolume(ref, { widthMm: 4000, depthMm: 3000 }, 2600, false).cameraFocalRatio).toBeNull();
+    expect(defaultVolume(ref, { widthMm: 4000, depthMm: 3000 }, 2600, false, 0.9).cameraFocalRatio).toBe(0.9);
   });
 
   it("evenPosts distribuisce i montanti", () => {

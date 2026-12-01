@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { FULL_FRAME_DIAGONAL_MM } from "@/lib/render/exif";
 import {
   DEFAULT_FOCAL_RATIO,
   FOCAL_RATIO_MAX,
@@ -188,9 +189,11 @@ export function VolumePanel({
               ? "Riquadro tracciato: indica larghezza e altezza reali in mm."
               : poseError
                 ? poseError
-                : pv?.focalAuto
-                  ? "Riquadro valido: prospettiva ricavata dalla foto."
-                  : "Riquadro valido. La foto è quasi frontale: se la fuga del volume non convince, regola la prospettiva."}
+                : pv?.focalSource === "fotocamera"
+                  ? `Riquadro valido: prospettiva dai dati della fotocamera (obiettivo da ${Math.round(pv.focalRatio * FULL_FRAME_DIAGONAL_MM)} mm equivalenti).`
+                  : pv?.focalAuto
+                    ? "Riquadro valido: prospettiva ricavata dalla foto."
+                    : "Riquadro valido. La foto è quasi frontale: se la fuga del volume non convince, regola la prospettiva."}
         </p>
       </div>
 
@@ -310,7 +313,12 @@ export function VolumePanel({
               </button>
             </div>
             <p className="small muted">
-              {v.focalRatio === null ? "Automatica" : "Regolata a mano"}: cambia quanto il volume &ldquo;fugge&rdquo; in
+              {v.focalRatio !== null
+                ? "Regolata a mano"
+                : pv?.focalSource === "fotocamera"
+                  ? "Automatica, dai dati della fotocamera"
+                  : "Automatica"}
+              : cambia quanto il volume &ldquo;fugge&rdquo; in
               profondità. La facciata resta ferma sul riquadro.
             </p>
           </div>

@@ -51,8 +51,8 @@ export default async function RenderPage({ params }: { params: Promise<{ id: str
       ? projectVolume(volume, { widthMm: render.widthMm, depthMm: render.depthMm }, render.photoWidth, render.photoHeight)
       : null;
     if (pv?.ok) {
-      const { pose, focalRatio, focalAuto, vertices, posts, wallLine, outOfFrame } = pv;
-      projected = { pose, focalRatio, focalAuto, vertices, posts, wallLine, outOfFrame };
+      const { pose, focalRatio, focalAuto, focalSource, vertices, posts, wallLine, outOfFrame } = pv;
+      projected = { pose, focalRatio, focalAuto, focalSource, vertices, posts, wallLine, outOfFrame };
     }
   } catch (err) {
     // Un volume salvato illeggibile non deve impedire di vedere il render.

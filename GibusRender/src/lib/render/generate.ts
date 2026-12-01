@@ -108,6 +108,13 @@ export const VolumeSchema = z.object(
       volumeError,
     ),
     focalRatio: z.number(volumeError).min(FOCAL_RATIO_MIN, volumeError).max(FOCAL_RATIO_MAX, volumeError).nullable(),
+    /** Assente nei volumi salvati prima della lettura dei dati Exif. */
+    cameraFocalRatio: z
+      .number(volumeError)
+      .min(FOCAL_RATIO_MIN, volumeError)
+      .max(FOCAL_RATIO_MAX, volumeError)
+      .nullable()
+      .optional(),
     box: z.object(
       {
         offsetXMm: z.number(volumeError).finite(volumeError).min(-100000, volumeError).max(100000, volumeError),

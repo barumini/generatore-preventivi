@@ -12,6 +12,7 @@ import type { RenderDraft } from "@/lib/render/draft";
 import { checkCombos, finishCombos } from "@/lib/render/combos";
 import { FinishChecklist } from "./FinishChecklist";
 import { prepareUpload } from "./upload";
+import { cameraFocalRatio, readCameraExif } from "@/lib/render/exif";
 import { PolygonEditor } from "./PolygonEditor";
 import { ScaleLineEditor, type ScaleDraft } from "./ScaleLineEditor";
 import { projectVolume, volumeOutline, type Volume } from "@/lib/render/volume";
@@ -54,9 +55,17 @@ export interface ProviderOption {
 
 type Defaults = { providerId: string; model: string; quality: string; variants: number; maxPhotoSide: number };
 
+/** `cameraFocalRatio`: focale dai dati Exif della foto originale (null se mancano). */
 type Photo =
-  | { kind: "upload"; blob: Blob; url: string; width: number; height: number }
-  | { kind: "source"; sourceRenderId: string; url: string; width: number; height: number };
+  | { kind: "upload"; blob: Blob; url: string; width: number; height: number; cameraFocalRatio: number | null }
+  | {
+      kind: "source";
+      sourceRenderId: string;
+      url: string;
+      width: number;
+      height: number;
+      cameraFocalRatio: number | null;
+    };
 
 type Dims = { widthMm: string; depthMm: string; clearHeightMm: string; totalHeightMm: string };
 type Mode = "sagoma" | "scala";
@@ -218,6 +227,8 @@ export function NewRenderForm({
             url: draft.photoUrl,
             width: draft.photoWidth,
             height: draft.photoHeight,
+            // La foto salvata non ha più l'Exif: la focale letta all'epoca è nel volume.
+            cameraFocalRatio: draft.volume?.cameraFocalRatio ?? null,
           } as Photo)
         : null,
     };
@@ -300,6 +311,7 @@ export function NewRenderForm({
     },
     totalHeightMm: intOrNull(dimsNow.totalHeightMm) ?? p?.totalHeightMm ?? 2500,
     freestanding: p?.mountType === "AUTOPORTANTE",
+    cameraFocalRatio: photo?.cameraFocalRatio ?? null,
   });
   const ctx = volumeCtx(dims, product);
   const dispatchVolume = (a: VolumeAction) => {
@@ -391,8 +403,16 @@ export function NewRenderForm({
     try {
       const blob = await prepareUpload(file, defaults.maxPhotoSide);
       const bmp = await createImageBitmap(blob);
-      const next: Photo = { kind: "upload", blob, url: URL.createObjectURL(blob), width: bmp.width, height: bmp.height };
+      const { width, height } = bmp;
       bmp.close();
+      // L'Exif si legge dal file originale: la foto preparata (canvas → JPEG) non lo ha più.
+      let focal: number | null = null;
+      try {
+        focal = cameraFocalRatio(readCameraExif(new Uint8Array(await file.arrayBuffer())), width, height);
+      } catch {
+        focal = null; // Exif illeggibile: si torna alla stima dal riquadro
+      }
+      const next: Photo = { kind: "upload", blob, url: URL.createObjectURL(blob), width, height, cameraFocalRatio: focal };
       // Sagoma e scala si riferiscono alla foto precedente: con una foto nuova vanno ridisegnate.
       if (photo) {
         setPolygon([]);

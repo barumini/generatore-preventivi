@@ -31,6 +31,11 @@ export type Volume = {
   ref: RefRect;
   /** null = focale automatica; altrimenti rapporto focale / diagonale della foto. */
   focalRatio: number | null;
+  /**
+   * Rapporto focale / diagonale letto dai dati Exif della fotocamera (vedi exif.ts); null o
+   * assente se la foto non li aveva. In automatico ha la precedenza sulla stima dal riquadro.
+   */
+  cameraFocalRatio?: number | null;
   box: VolumeBox;
   /** Montanti anteriori, come frazioni 0..1 della larghezza. */
   frontPosts: number[];
@@ -57,6 +62,9 @@ export type Pose = {
   height: number;
 };
 
+/** Origine della focale: regolata a mano, dati Exif, stimata dal riquadro o quella tipica. */
+export type FocalSource = "manuale" | "fotocamera" | "riquadro" | "predefinita";
+
 export type Post = { foot: Point; head: Point; xMm: number; rear: boolean };
 
 export type ProjectedVolume = {
@@ -65,6 +73,8 @@ export type ProjectedVolume = {
   focalRatio: number;
   /** true se la focale è stata ricavata dal riquadro (né predefinita né manuale). */
   focalAuto: boolean;
+  /** Da dove viene la focale usata. */
+  focalSource: FocalSource;
   /** 0-3 a terra (muro-sx, muro-dx, fronte-dx, fronte-sx), 4-7 in alto nello stesso ordine. */
   vertices: Point[];
   posts: Post[];
@@ -167,16 +177,20 @@ function solveLinear(A: number[][], b: number[]): number[] | null {
 }
 
 /**
- * Posa della camera dal riquadro di facciata. Con `focalRatio` null la focale si ricava
- * dall'ortogonalità dei lati del riquadro; se il riquadro è quasi frontale (o la stima
- * esce dall'intervallo plausibile) si usa quella predefinita.
+ * Posa della camera dal riquadro di facciata. Con `focalRatio` null la focale è quella dei
+ * dati Exif (`cameraFocalRatio`), se ci sono; altrimenti si ricava dall'ortogonalità dei lati
+ * del riquadro e, se il riquadro è quasi frontale (o la stima esce dall'intervallo
+ * plausibile), si usa quella predefinita.
  */
 export function solvePose(
   ref: RefRect,
   photoW: number,
   photoH: number,
   focalRatio: number | null,
-): { ok: true; pose: Pose; focalRatio: number; focalAuto: boolean } | { ok: false; error: string } {
+  cameraFocalRatio: number | null = null,
+):
+  | { ok: true; pose: Pose; focalRatio: number; focalAuto: boolean; focalSource: FocalSource }
+  | { ok: false; error: string } {
   const c = ref.corners;
   const valid =
     Array.isArray(c) &&
@@ -233,9 +247,14 @@ export function solvePose(
   const hh2 = h2[0] * h2[0] + h2[1] * h2[1];
   const h12 = h1[0] * h2[0] + h1[1] * h2[1];
 
-  let ratio = focalRatio ?? DEFAULT_FOCAL_RATIO;
+  const camera =
+    cameraFocalRatio !== null && cameraFocalRatio >= FOCAL_RATIO_MIN && cameraFocalRatio <= FOCAL_RATIO_MAX
+      ? cameraFocalRatio
+      : null;
+  let ratio = focalRatio ?? camera ?? DEFAULT_FOCAL_RATIO;
   let focalAuto = false;
-  if (focalRatio === null) {
+  let focalSource: FocalSource = focalRatio !== null ? "manuale" : camera !== null ? "fotocamera" : "predefinita";
+  if (focalRatio === null && camera === null) {
     // Focale dalle proporzioni reali del riquadro: i due assi devono avere la stessa lunghezza.
     let f2 = NaN;
     if (Math.abs(h1[2]) >= FOCAL_EPS) {
@@ -250,6 +269,7 @@ export function solvePose(
     if (Number.isFinite(est) && est >= FOCAL_RATIO_MIN && est <= FOCAL_RATIO_MAX) {
       ratio = est;
       focalAuto = true;
+      focalSource = "riquadro";
     }
   }
 
@@ -275,7 +295,7 @@ export function solvePose(
     height: photoH,
   };
   if (![...pose.R.flat(), ...t].every(Number.isFinite)) return { ok: false, error: REF_INVALID };
-  return { ok: true, pose, focalRatio: ratio, focalAuto };
+  return { ok: true, pose, focalRatio: ratio, focalAuto, focalSource };
 }
 
 /** Proietta un punto del mondo sulla foto (coordinate 0..1); null se è dietro la camera. */
@@ -316,7 +336,7 @@ export function projectVolume(
   photoW: number,
   photoH: number,
 ): ({ ok: true } & ProjectedVolume) | { ok: false; error: string } {
-  const solved = solvePose(v.ref, photoW, photoH, v.focalRatio);
+  const solved = solvePose(v.ref, photoW, photoH, v.focalRatio, v.cameraFocalRatio ?? null);
   if (!solved.ok) return solved;
   const { pose } = solved;
   const nudge = (i: number) => v.nudges?.[i] ?? ZERO;
@@ -360,6 +380,7 @@ export function projectVolume(
     pose,
     focalRatio: solved.focalRatio,
     focalAuto: solved.focalAuto,
+    focalSource: solved.focalSource,
     vertices,
     posts,
     wallLine: v.box.distanceMm > 0 ? null : [vertices[4], vertices[5]],
@@ -457,10 +478,12 @@ export function defaultVolume(
   dims: VolumeDims,
   totalHeightMm: number,
   freestanding: boolean,
+  cameraFocalRatio: number | null = null,
 ): Volume {
   return {
     ref,
     focalRatio: null,
+    cameraFocalRatio,
     box: {
       offsetXMm: roundMm((ref.widthMm - dims.widthMm) / 2),
       distanceMm: freestanding ? 1000 : 0,

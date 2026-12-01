@@ -39,7 +39,13 @@ export type VolumeAction =
   /** Il prodotto è passato da addossato ad autoportante (o viceversa): volume da capo, stesso riquadro. */
   | { type: "remount" };
 
-export type VolumeContext = { dims: VolumeDims; totalHeightMm: number; freestanding: boolean };
+export type VolumeContext = {
+  dims: VolumeDims;
+  totalHeightMm: number;
+  freestanding: boolean;
+  /** Focale dai dati Exif della foto (vedi exif.ts); null se la foto non li aveva. */
+  cameraFocalRatio: number | null;
+};
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -64,7 +70,9 @@ function syncRef(s: VolumeDraft, ctx: VolumeContext): VolumeDraft {
   if (!ref) return s; // misure incomplete: il volume, se c'è, resta com'era
   return {
     ...s,
-    volume: s.volume ? { ...s.volume, ref } : defaultVolume(ref, ctx.dims, ctx.totalHeightMm, ctx.freestanding),
+    volume: s.volume
+      ? { ...s.volume, ref, cameraFocalRatio: ctx.cameraFocalRatio }
+      : defaultVolume(ref, ctx.dims, ctx.totalHeightMm, ctx.freestanding, ctx.cameraFocalRatio),
   };
 }
 
@@ -139,6 +147,9 @@ export function volumeReducer(s: VolumeDraft, a: VolumeAction, ctx: VolumeContex
     case "clearNudges":
       return set({ nudges: null });
     case "remount":
-      return { ...s, volume: defaultVolume(v.ref, ctx.dims, ctx.totalHeightMm, ctx.freestanding) };
+      return {
+        ...s,
+        volume: defaultVolume(v.ref, ctx.dims, ctx.totalHeightMm, ctx.freestanding, ctx.cameraFocalRatio),
+      };
   }
 }

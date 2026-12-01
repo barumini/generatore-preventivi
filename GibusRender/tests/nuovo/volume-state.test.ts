@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { draftFromVolume, volumeReducer, type VolumeAction, type VolumeDraft } from "@/app/nuovo/volume/state";
+import {
+  draftFromVolume,
+  volumeReducer,
+  type VolumeAction,
+  type VolumeContext,
+  type VolumeDraft,
+} from "@/app/nuovo/volume/state";
 
-const ctx = { dims: { widthMm: 4000, depthMm: 3000 }, totalHeightMm: 2600, freestanding: false };
+const ctx: VolumeContext = { dims: { widthMm: 4000, depthMm: 3000 }, totalHeightMm: 2600, freestanding: false, cameraFocalRatio: null };
 const free = { ...ctx, freestanding: true };
 const CLICKS = [
   { x: 0.7, y: 0.35 }, // alto-dx
@@ -152,5 +158,32 @@ describe("draftFromVolume", () => {
     const s = empty();
     expect(volumeReducer(s, { type: "setBox", patch: { offsetXMm: 10 } }, ctx)).toEqual(s);
     expect(volumeReducer(s, { type: "setPostCount", rear: false, count: 3 }, ctx)).toEqual(s);
+  });
+});
+
+describe("focale della fotocamera", () => {
+  const camera: VolumeContext = { ...ctx, cameraFocalRatio: 0.9 };
+
+  it("il volume nuovo porta con sé la focale letta dalla foto", () => {
+    expect(ready(camera).volume?.cameraFocalRatio).toBe(0.9);
+    expect(ready().volume?.cameraFocalRatio).toBeNull();
+  });
+
+  it("toccando il riquadro di un volume esistente si allinea alla focale della foto", () => {
+    const s = ready();
+    const moved = volumeReducer(s, { type: "moveCorner", i: 2, p: { x: 0.72, y: 0.33 } }, camera);
+    expect(moved.volume?.cameraFocalRatio).toBe(0.9);
+  });
+
+  it("cambiando prodotto la focale della foto resta", () => {
+    expect(volumeReducer(ready(camera), { type: "remount" }, { ...camera, freestanding: true }).volume?.cameraFocalRatio).toBe(
+      0.9,
+    );
+  });
+
+  it("la focale manuale non tocca quella della fotocamera", () => {
+    const s = volumeReducer(ready(camera), { type: "setFocal", ratio: 1.2 }, camera);
+    expect(s.volume?.focalRatio).toBe(1.2);
+    expect(s.volume?.cameraFocalRatio).toBe(0.9);
   });
 });
